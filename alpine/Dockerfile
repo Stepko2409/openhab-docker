@@ -1,4 +1,4 @@
-FROM alpine:3.19
+FROM alpine:3.24
 
 ARG BUILD_DATE
 ARG VCS_REF
@@ -21,6 +21,7 @@ ENV \
     OPENHAB_HTTPS_PORT="8443" \
     OPENHAB_LOGDIR="/openhab/userdata/logs" \
     OPENHAB_USERDATA="/openhab/userdata" \
+    TZ="Etc/UTC" \
     USER_ID="9001"
 
 # Basic build-time metadata as defined at https://github.com/opencontainers/image-spec/blob/main/annotations.md#pre-defined-annotation-keys
@@ -42,6 +43,7 @@ SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
 # Install basepackages. Versions are "pinned" by using a pinned base image.
 # hadolint ignore=DL3018
 RUN apk update --no-cache && \
+    apk upgrade --no-cache && \
     apk add --no-cache \
         arping \
         bash \
@@ -56,15 +58,21 @@ RUN apk update --no-cache && \
         su-exec \
         tini \
         ttf-dejavu \
+        tzdata \
         openjdk${JAVA_VERSION} \
         unzip \
         wget \
         zip && \
+    # Install NodeJS only for openHAB >= 5
+    if [ "$(echo $OPENHAB_VERSION | sed -E 's/^([0-9]+).*/\1/')" -ge 5 ]; then apk add --no-cache nodejs; fi && \
+    # Fix issue with (arp)ping tool under non-root user for Docker+LXC setups
+    # See: https://community.openhab.org/t/network-pingdevice-breaks-after-4-3-6-5-0-1-update-docker/166175
+    chmod u+s /bin/ping && \
     chmod u+s /usr/sbin/arping && \
     rm -rf /var/cache/apk/*
 
 # Limit JDK crypto policy by default to comply with local laws which may prohibit use of unlimited strength cryptography
-RUN JAVA_HOME=$(find /usr/lib/jvm -maxdepth 1 -name "*jdk*" -type d) && \
+RUN JAVA_HOME=$(find /usr/lib/jvm -mindepth 1 -maxdepth 1 -type d) && \
     sed -i 's/^crypto.policy=unlimited/crypto.policy=limited/' "${JAVA_HOME}/conf/security/java.security"
 
 # Install openHAB
@@ -73,7 +81,7 @@ RUN JAVA_HOME=$(find /usr/lib/jvm -maxdepth 1 -name "*jdk*" -type d) && \
 # hadolint ignore=SC2016
 RUN version="$(echo $OPENHAB_VERSION | sed 's/snapshot/SNAPSHOT/g')" && \
     if [ $(echo $version | grep -E '^.+\.(M|RC).+$') ]; then url="https://openhab.jfrog.io/openhab/libs-milestone-local/org/openhab/distro/openhab/${version}/openhab-${version}.zip"; \
-    elif [ $(echo $version | grep -E '^4\..+-SNAPSHOT$') ]; then url="https://ci.openhab.org/job/openHAB-Distribution/lastSuccessfulBuild/artifact/distributions/openhab/target/openhab-${version}.zip"; \
+    elif [ $(echo $version | grep -E '^5\..+-SNAPSHOT$') ]; then url="https://ci.openhab.org/job/openHAB-Distribution/lastSuccessfulBuild/artifact/distributions/openhab/target/openhab-${version}.zip"; \
     else url="https://openhab.jfrog.io/openhab/libs-release/org/openhab/distro/openhab/${version}/openhab-${version}.zip"; fi && \
     wget -nv -O /tmp/openhab.zip "$url" && \
     unzip -q /tmp/openhab.zip -d "${OPENHAB_HOME}" -x "*.bat" "*.ps1" "*.psm1" && \
@@ -93,7 +101,7 @@ VOLUME ${OPENHAB_CONF} ${OPENHAB_USERDATA} ${OPENHAB_HOME}/addons
 EXPOSE 8080 8443 8101 5007
 
 # Set healthcheck
-HEALTHCHECK --interval=5m --timeout=5s --retries=3 CMD curl -f http://localhost:${OPENHAB_HTTP_PORT}/ || exit 1
+HEALTHCHECK --interval=1m --timeout=10s --retries=3 --start-period=20m CMD ["/bin/sh", "-c", "curl -f http://localhost:${OPENHAB_HTTP_PORT}/ || exit 1"]
 
 # Set working directory and entrypoint
 WORKDIR ${OPENHAB_HOME}

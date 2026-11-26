@@ -1,4 +1,19 @@
-FROM debian:11.8-slim
+# Build su-exec used in the Docker image
+ARG BASE_IMAGE=debian:13-slim
+# hadolint ignore=DL3006
+FROM ${BASE_IMAGE} AS su-exec-builder
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+# hadolint ignore=DL3008
+RUN apt-get update && \
+    DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y ca-certificates curl gcc libc-dev && \
+    curl -fsS -o "su-exec.c" "https://raw.githubusercontent.com/ncopa/su-exec/4c3bb42b093f14da70d8ab924b487ccfbb1397af/su-exec.c" && \
+    echo "d6c40440609a23483f12eb6295b5191e94baf08298a856bab6e15b10c3b82891 su-exec.c" | sha256sum -c - && \
+    gcc -Wall "su-exec.c" -o "su-exec"
+
+# Build the openHAB Docker image
+ARG BASE_IMAGE=debian:13-slim
+# hadolint ignore=DL3006
+FROM ${BASE_IMAGE}
 
 ARG BUILD_DATE
 ARG VCS_REF
@@ -21,6 +36,7 @@ ENV \
     OPENHAB_HTTPS_PORT="8443" \
     OPENHAB_LOGDIR="/openhab/userdata/logs" \
     OPENHAB_USERDATA="/openhab/userdata" \
+    TZ="Etc/UTC" \
     USER_ID="9001"
 
 # Basic build-time metadata as defined at https://github.com/opencontainers/image-spec/blob/main/annotations.md#pre-defined-annotation-keys
@@ -39,21 +55,24 @@ LABEL org.opencontainers.image.created=$BUILD_DATE \
 # https://github.com/hadolint/hadolint/wiki/DL4006
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
+# Copy su-exec from the builder
+COPY --from=su-exec-builder /su-exec /sbin/su-exec
+
 # Install basepackages. Versions are "pinned" by using a pinned base image.
-# hadolint ignore=DL3008
+# hadolint ignore=DL3008,DL3015,SC2143
 RUN apt-get update && \
+    apt-get upgrade --yes && \
     DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y \
+        adduser \
         arping \
         ca-certificates \
         curl \
         fontconfig \
-        gosu \
         iputils-ping \
         libcap2-bin \
         locales \
         locales-all \
         netbase \
-        openjdk-${JAVA_VERSION}-jre-headless \
         procps \
         ssh \
         sshpass \ 
@@ -61,14 +80,28 @@ RUN apt-get update && \
         unzip \
         wget \
         zip && \
+    # Install OpenJDK or fallback to Temurin depending on package availability
+    openjdk_package="openjdk-${JAVA_VERSION}-jre-headless" && \
+    apt-get install -y --dry-run "$openjdk_package" >/dev/null || openjdk_package="temurin-${JAVA_VERSION}-jre" && \
+    if [ $(echo "$openjdk_package" | grep -E '^temurin-.+$') ]; then \
+        wget -nv -O - https://packages.adoptium.net/artifactory/api/gpg/key/public | tee /usr/share/keyrings/adoptium.asc && \
+        echo "deb [signed-by=/usr/share/keyrings/adoptium.asc] https://packages.adoptium.net/artifactory/deb $(awk -F= '/^VERSION_CODENAME/{print$2}' /etc/os-release) main" | tee /etc/apt/sources.list.d/adoptium.list && \
+        apt-get update; \
+    fi && \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y "$openjdk_package" && \
+    # Install NodeJS only for openHAB >= 5
+    if [ "$(echo $OPENHAB_VERSION | sed -E 's/^([0-9]+).*/\1/')" -ge 5 ]; then DEBIAN_FRONTEND=noninteractive apt-get install --no-install-recommends -y nodejs; fi && \
     c_rehash && \
+    # Fix issue with (arp)ping tool under non-root user for Docker+LXC setups
+    # See: https://community.openhab.org/t/network-pingdevice-breaks-after-4-3-6-5-0-1-update-docker/166175
+    chmod u+s /bin/ping && \
     chmod u+s /usr/sbin/arping && \
     ln -s -f /bin/true /usr/bin/chfn && \
     apt-get clean && \
     rm -rf /var/lib/apt/lists/*
 
 # Limit JDK crypto policy by default to comply with local laws which may prohibit use of unlimited strength cryptography
-RUN JAVA_HOME=$(find /usr/lib/jvm -maxdepth 1 -name "*jdk*" -type d) && \
+RUN JAVA_HOME=$(find /usr/lib/jvm -mindepth 1 -maxdepth 1 -type d) && \
     sed -i 's/^crypto.policy=unlimited/crypto.policy=limited/' "${JAVA_HOME}/conf/security/java.security"
 
 # Install openHAB
@@ -77,7 +110,7 @@ RUN JAVA_HOME=$(find /usr/lib/jvm -maxdepth 1 -name "*jdk*" -type d) && \
 # hadolint ignore=SC2016
 RUN version="$(echo $OPENHAB_VERSION | sed 's/snapshot/SNAPSHOT/g')" && \
     if [ $(echo $version | grep -E '^.+\.(M|RC).+$') ]; then url="https://openhab.jfrog.io/openhab/libs-milestone-local/org/openhab/distro/openhab/${version}/openhab-${version}.zip"; \
-    elif [ $(echo $version | grep -E '^4\..+-SNAPSHOT$') ]; then url="https://ci.openhab.org/job/openHAB-Distribution/lastSuccessfulBuild/artifact/distributions/openhab/target/openhab-${version}.zip"; \
+    elif [ $(echo $version | grep -E '^5\..+-SNAPSHOT$') ]; then url="https://ci.openhab.org/job/openHAB-Distribution/lastSuccessfulBuild/artifact/distributions/openhab/target/openhab-${version}.zip"; \
     else url="https://openhab.jfrog.io/openhab/libs-release/org/openhab/distro/openhab/${version}/openhab-${version}.zip"; fi && \
     wget -nv -O /tmp/openhab.zip "$url" && \
     unzip -q /tmp/openhab.zip -d "${OPENHAB_HOME}" -x "*.bat" "*.ps1" "*.psm1" && \
@@ -97,7 +130,7 @@ VOLUME ${OPENHAB_CONF} ${OPENHAB_USERDATA} ${OPENHAB_HOME}/addons
 EXPOSE 8080 8443 8101 5007
 
 # Set healthcheck
-HEALTHCHECK --interval=5m --timeout=5s --retries=3 CMD curl -f http://localhost:${OPENHAB_HTTP_PORT}/ || exit 1
+HEALTHCHECK --interval=1m --timeout=10s --retries=3 --start-period=20m CMD ["/bin/sh", "-c", "curl -f http://localhost:${OPENHAB_HTTP_PORT}/ || exit 1"]
 
 # Set working directory and entrypoint
 WORKDIR ${OPENHAB_HOME}
@@ -106,4 +139,4 @@ RUN chmod +x /entrypoint
 ENTRYPOINT ["/entrypoint"]
 
 # Execute command
-CMD ["gosu", "openhab", "tini", "-s", "./start.sh"]
+CMD ["su-exec", "openhab", "tini", "-s", "./start.sh"]

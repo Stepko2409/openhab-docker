@@ -6,7 +6,7 @@ This fork just adds ssh client and sshpass to the official openhab-docker image 
 
 [![Build Status](https://ci.openhab.org/job/openHAB-Docker/badge/icon)](https://ci.openhab.org/job/openHAB-Docker/)
 [![EPL-2.0](https://img.shields.io/badge/license-EPL%202-green.svg)](https://opensource.org/licenses/EPL-2.0)
-[![Docker Version](https://img.shields.io/badge/version-4.1.1-blue)](https://hub.docker.com/repository/docker/openhab/openhab/tags?name=4.1.1)
+[![Docker Version](https://img.shields.io/badge/version-5.2.5-blue)](https://hub.docker.com/repository/docker/openhab/openhab/tags?name=5.2.5)
 [![Docker Stars](https://img.shields.io/docker/stars/openhab/openhab.svg?cacheSeconds=2592000)](https://hub.docker.com/r/openhab/openhab/)
 [![Docker Pulls](https://img.shields.io/docker/pulls/openhab/openhab.svg?cacheSeconds=2592000)](https://hub.docker.com/r/openhab/openhab/)
 [![GitHub Issues](https://img.shields.io/github/issues/openhab/openhab-docker.svg)](https://github.com/openhab/openhab-docker/issues)
@@ -27,12 +27,13 @@ This fork just adds ssh client and sshpass to the official openhab-docker image 
      * [Running openHAB with libpcap support](#running-openhab-with-libpcap-support)
      * [Running on Windows and macOS](#running-on-windows-and-macos)
      * [Starting with Docker mounting a host directory (for advanced user)](#starting-with-docker-mounting-a-host-directory-for-advanced-user)
-     * [Automating Docker setup using ansible (for advanced user)](#automating-docker-setup-using-ansible-for-advanced-user)
+     * [Automating Docker setup using Ansible (for advanced user)](#automating-docker-setup-using-ansible-for-advanced-user)
      * [Accessing the console](#accessing-the-console)
      * [Startup modes](#startup-modes)
   * [Environment variables](#environment-variables)
      * [User and group identifiers](#user-and-group-identifiers)
      * [Java cryptographic strength policy](#java-cryptographic-strength-policy)
+     * [Time zone configuration](#time-zone-configuration)
   * [Parameters](#parameters)
      * [Passing devices with symlinks](#passing-devices-with-symlinks)
   * [Executing shell scripts before openHAB is started](#executing-shell-scripts-before-openhab-is-started)
@@ -70,20 +71,23 @@ The openHAB Docker images are available in the [openhab/openhab](https://hub.doc
 **Versions:**
 
 * **Stable:** Thoroughly tested semi-annual official releases of openHAB. Use the stable version for your production environment if you do not need the latest enhancements and prefer a robust system.
-  * `4.1.1` ([Release notes](https://github.com/openhab/openhab-distro/releases/tag/4.1.1))
-  * `4.0.4` ([Release notes](https://github.com/openhab/openhab-distro/releases/tag/4.0.4))
+  * `5.2.5` ([Release notes](https://github.com/openhab/openhab-distro/releases/tag/5.2.5))
+  * `5.1.4` ([Release notes](https://github.com/openhab/openhab-distro/releases/tag/5.1.4))
+* **Milestone:** Intermediary releases of the next openHAB version which are released about once a month. They include recently added features and bugfixes and are a good compromise between the current stable version and the bleeding-edge and potentially unstable snapshot version.
+  * `5.3.0.M5` ([Release notes](https://github.com/openhab/openhab-distro/releases/tag/5.3.0.M5))
+  * `5.3.0.M4` ([Release notes](https://github.com/openhab/openhab-distro/releases/tag/5.3.0.M4))
 * **Snapshot:** Usually 1 or 2 days old and include the latest code. Use these for testing out very recent changes using the latest code. Be aware that some snapshots might be unstable so use these in production at your own risk!
-  * `4.2.0-snapshot`
+  * `5.3.0-snapshot`
 
 **Distributions:**
 
-* `debian` for Debian 11 "bullseye" (default when not specified in tag) ([Dockerfile](https://github.com/openhab/openhab-docker/blob/main/debian/Dockerfile))
-* `alpine` for Alpine 3.19 ([Dockerfile](https://github.com/openhab/openhab-docker/blob/main/alpine/Dockerfile))
+* `debian` for Debian 13 "trixie" (default when not specified in tag) ([Dockerfile](https://github.com/openhab/openhab-docker/blob/main/debian/Dockerfile))
+* `alpine` for Alpine 3.24 ([Dockerfile](https://github.com/openhab/openhab-docker/blob/main/alpine/Dockerfile))
 
 The Alpine images are substantially smaller than the Debian images but may be less compatible because OpenJDK is used (see [Prerequisites](https://www.openhab.org/docs/installation/#prerequisites) for known disadvantages).
 Older container images may use older versions of the Debian and Alpine base images.
 
-If you are unsure about what your needs are, you probably want to use `openhab/openhab:4.1.1`.
+If you are unsure about what your needs are, you probably want to use `openhab/openhab:5.2.5`.
 
 **Platforms:**
 
@@ -91,9 +95,7 @@ The following Docker platforms are supported (automatically determined):
 
 * `linux/amd64`
 * `linux/arm64`
-* `linux/arm/v7`
-
-There is no `linux/arm/v7` Alpine image for openHAB 3 (or newer) because the required openjdk package is unavailable for this platform.
+* `linux/arm/v7` (Debian openHAB 4 (or older), Alpine openHAB 2 (or older))
 
 ## Usage
 
@@ -103,7 +105,7 @@ There is no `linux/arm/v7` Alpine image for openHAB 3 (or newer) because the req
 
 The following will run openHAB in demo mode on the host machine:
 
-`docker run --name openhab --net=host openhab/openhab:4.1.1`
+`docker run --name openhab --net=host openhab/openhab:5.2.5`
 
 _**NOTE:** Although this is the simplest method to getting openHAB up and running, but it is not the preferred method.
 To properly run the container, please specify a **host volume** for the directories._
@@ -123,16 +125,14 @@ For more information visit [Manage data in containers](https://docs.docker.com/e
 docker run \
   --name openhab \
   --net=host \
-  -v /etc/localtime:/etc/localtime:ro \
-  -v /etc/timezone:/etc/timezone:ro \
   -v openhab_addons:/openhab/addons \
   -v openhab_conf:/openhab/conf \
   -v openhab_userdata:/openhab/userdata \
   -e "CRYPTO_POLICY=unlimited" \
-  -e "EXTRA_JAVA_OPTS=-Duser.timezone=Europe/Berlin" \
+  -e "TZ=Europe/Berlin" \
   -d \
   --restart=always \
-  openhab/openhab:4.1.1
+  openhab/openhab:5.2.5
 ```
 
 #### Running from compose-file.yml
@@ -140,47 +140,39 @@ docker run \
 Create the following `docker-compose.yml` for use of local directories and start the container with `docker compose up -d`
 
 ```yaml
-version: '2.2'
-
 services:
   openhab:
-    image: "openhab/openhab:4.1.1"
+    image: "openhab/openhab:5.2.5"
     restart: always
     network_mode: host
     volumes:
-      - "/etc/localtime:/etc/localtime:ro"
-      - "/etc/timezone:/etc/timezone:ro"
       - "./openhab_addons:/openhab/addons"
       - "./openhab_conf:/openhab/conf"
       - "./openhab_userdata:/openhab/userdata"
     environment:
       CRYPTO_POLICY: "unlimited"
-      EXTRA_JAVA_OPTS: "-Duser.timezone=Europe/Berlin"
       OPENHAB_HTTP_PORT: "8080"
       OPENHAB_HTTPS_PORT: "8443"
+      TZ: "Europe/Berlin"
 ```
 
 Create the following `docker-compose.yml` for use of Docker volumes and start the container with `docker compose up -d`
 
 ```yml
-version: '2.2'
-
 services:
   openhab:
-    image: "openhab/openhab:4.1.1"
+    image: "openhab/openhab:5.2.5"
     restart: always
     network_mode: host
     volumes:
-      - "/etc/localtime:/etc/localtime:ro"
-      - "/etc/timezone:/etc/timezone:ro"
       - "openhab_addons:/openhab/addons"
       - "openhab_conf:/openhab/conf"
       - "openhab_userdata:/openhab/userdata"
     environment:
       CRYPTO_POLICY: "unlimited"
-      EXTRA_JAVA_OPTS: "-Duser.timezone=Europe/Berlin"
       OPENHAB_HTTP_PORT: "8080"
       OPENHAB_HTTPS_PORT: "8443"
+      TZ: "Europe/Berlin"
 
 volumes:
   openhab_addons:
@@ -198,20 +190,16 @@ This allows for using the *Amazon Dash Button Binding* in the Docker container.
 Create the following `docker-compose.yml` and start the container with `docker compose up -d`
 
 ```yaml
-version: '2.2'
-
 services:
   openhab:
     container_name: openhab
-    image: "openhab/openhab:4.1.1"
+    image: "openhab/openhab:5.2.5"
     restart: always
     network_mode: host
     cap_add:
       - NET_ADMIN
       - NET_RAW
     volumes:
-      - "/etc/localtime:/etc/localtime:ro"
-      - "/etc/timezone:/etc/timezone:ro"
       - "./openhab_addons:/openhab/addons"
       - "./openhab_conf:/openhab/conf"
       - "./openhab_userdata:/openhab/userdata"
@@ -223,11 +211,9 @@ The `host` networking driver only works on Linux hosts, and is not supported by 
 On Windows and macOS ports should be exposed by adding port options to commands (`-p 8080`) or by adding a ports section to `docker-compose.yml`.
 
 ```yaml
-version: '2.2'
-
 services:
   openhab:
-    image: "openhab/openhab:4.1.1"
+    image: "openhab/openhab:5.2.5"
     restart: always
     ports:
       - "8080:8080"
@@ -238,9 +224,9 @@ services:
       - "./openhab_userdata:/openhab/userdata"
     environment:
       CRYPTO_POLICY: "unlimited"
-      EXTRA_JAVA_OPTS: "-Duser.timezone=Europe/Berlin"
       OPENHAB_HTTP_PORT: "8080"
       OPENHAB_HTTPS_PORT: "8443"
+      TZ: "Europe/Berlin"
 ```
 
 ### Starting with Docker mounting a host directory (for advanced user)
@@ -253,14 +239,12 @@ The following `run` command will create the folders and copy the initial configu
 docker run \
   --name openhab \
   --net=host \
-  -v /etc/localtime:/etc/localtime:ro \
-  -v /etc/timezone:/etc/timezone:ro \
   -v /opt/openhab/addons:/openhab/addons \
   -v /opt/openhab/conf:/openhab/conf \
   -v /opt/openhab/userdata:/openhab/userdata \
   -e "CRYPTO_POLICY=unlimited" \
-  -e "EXTRA_JAVA_OPTS=-Duser.timezone=Europe/Berlin" \
-  openhab/openhab:4.1.1
+  -e "TZ=Europe/Berlin" \
+  openhab/openhab:5.2.5
 ```
 
 ### Automating Docker setup using Ansible (for advanced user)
@@ -279,7 +263,7 @@ If run elsewhere, replace it with ro.
     tags: openhab
     docker_container:
       name: openhab
-      image: openhab/openhab:4.1.1
+      image: openhab/openhab:5.2.5
       state: started
       detach: yes
       ports:
@@ -287,8 +271,6 @@ If run elsewhere, replace it with ro.
         - 8101:8101
         - 5007:5007
       volumes:
-        - "/etc/localtime:/etc/localtime:ro"
-        - "/etc/timezone:/etc/timezone:ro"
         - "/opt/openhab/addons:/openhab/addons:Z"
         - "/opt/openhab/conf:/openhab/conf:Z"
         - "/opt/openhab/userdata:/openhab/userdata:Z"
@@ -298,8 +280,8 @@ If run elsewhere, replace it with ro.
       pull: true
       restart_policy: unless-stopped
       env:
-        CRYPTO_POLICY="unlimited"
-        EXTRA_JAVA_OPTS="-Duser.timezone=Europe/Berlin"
+        CRYPTO_POLICY: "unlimited"
+        TZ: "Europe/Berlin"
 ```
 
 ### Accessing the console
@@ -316,7 +298,7 @@ The default password for the login is: `habopen`
 
 The container starts openHAB in server mode when no TTY is provided, example:
 
-`docker run --detach --name openhab openhab/openhab:4.1.1`
+`docker run --detach --name openhab openhab/openhab:5.2.5`
 
 When the container runs in server mode you can also add a console logger so it prints logging to stdout so you can check the logging of a container named "openhab" with:
 
@@ -333,13 +315,13 @@ To use a console logger with openHAB 2, edit `userdata/etc/org.ops4j.pax.logging
 
 When a TTY is provided openHAB is started with an interactive console, e.g.: 
 
-`docker run -it openhab/openhab:4.1.1`
+`docker run -it openhab/openhab:5.2.5`
 
 #### Debug mode
 
 The debug mode is started with the command:
 
-`docker run -it openhab/openhab:4.1.1 ./start_debug.sh`
+`docker run -it openhab/openhab:5.2.5 ./start_debug.sh`
 
 ## Environment variables
 
@@ -353,6 +335,7 @@ The debug mode is started with the command:
 * `OPENHAB_HTTPS_PORT`=8443
 * `USER_ID`=9001
 * `GROUP_ID`=9001
+* `TZ`=Etc/UTC
 
 ### User and group identifiers
 
@@ -392,11 +375,18 @@ Before enabling this make sure this is allowed by local laws and you agree with 
 
 The following functionality depends on the unlimited cryptographic strength policy:
 
+* air-Q Binding
 * KM200 Binding
 * Linky Binding
 * Loxone Binding
 * MQTT Binding
 * openHAB Marketplace
+
+### Time zone configuration
+
+By default, the container uses the time zone defined by the `TZ` environment variable (default: `Etc/UTC`).
+You can change this by setting `TZ` to a valid IANA time zone identifier (for example `Europe/Berlin`, `Europe/London`, `America/New_York`, `Asia/Tokyo`, etc.).
+A full list of valid identifiers can be found in the [IANA Time Zone Database](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones#List).
 
 ## Parameters
 
@@ -513,7 +503,7 @@ For more information on this see the [Docker documentation](https://docs.docker.
 Checkout the GitHub repository, change to a directory containing a Dockerfile (e.g. `/debian`) and then run these commands to build and run a Docker image for your current platform:
 
 ```shell
-$ docker build --build-arg JAVA_VERSION=17 --build-arg OPENHAB_VERSION=4.1.1 --tag openhab/openhab .
+$ docker build --build-arg JAVA_VERSION=21 --build-arg OPENHAB_VERSION=5.2.5 --tag openhab/openhab .
 $ docker run openhab/openhab
 ```
 
@@ -522,14 +512,14 @@ To be able to build the same image for other platforms (e.g. arm/v7, arm64 on am
 First configure QEMU binary formats and a builder using:
 
 ```shell
-$ docker run --privileged --rm tonistiigi/binfmt:qemu-v8.0.4 --install all
+$ docker run --privileged --rm tonistiigi/binfmt:qemu-v9.2.2 --install all
 $ docker buildx create --name builder --use
 ```
 
-Change to a directory containing a Dockerfile (e.g. `/debian`) and then use the following command to build an ARMv7 image:
+Change to a directory containing a Dockerfile (e.g. `/debian`) and then use the following command to build an ARM64 image:
 
 ```shell
-$ docker buildx build --build-arg JAVA_VERSION=17 --build-arg OPENHAB_VERSION=4.1.1 --platform linux/arm/v7 --tag openhab/openhab --load .
+$ docker buildx build --build-arg JAVA_VERSION=21 --build-arg OPENHAB_VERSION=5.2.5 --platform linux/arm64 --tag openhab/openhab --load .
 ```
 
 The `build` script in the root of the repository helps to simplify building the openHAB images with BuildKit.
