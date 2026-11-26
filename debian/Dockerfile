@@ -69,7 +69,12 @@ RUN apt-get update && \
         curl \
         fontconfig \
         iputils-ping \
+        libc6 \
         libcap2-bin \
+# Needed for Whisper.cpp       
+	libgomp1 \
+	libtbb12 \
+# End Whisper.cpp
         locales \
         locales-all \
         netbase \
@@ -78,6 +83,7 @@ RUN apt-get update && \
         sshpass \ 
         tini \
         unzip \
+        wakeonlan \
         wget \
         zip && \
     # Install OpenJDK or fallback to Temurin depending on package availability
